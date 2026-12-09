@@ -1,0 +1,101 @@
+# Failure-path drill. This workflow runs ONLY on drill/** branches: push any
+# commit to a drill/failure branch to exercise how the platform displays
+# failures, skips and timeouts. Every job here is expected to fail or skip —
+# that is the point. Never merge a drill branch.
+#
+#   git commit --allow-empty -m "drill" && git push origin main:drill/failure
+#
+name: Failure drill
+
+on:
+  push:
+    branches:
+      - "drill/**"
+
+jobs:
+  red:
+    name: Fails on purpose
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explainer
+        run: echo "the next step exits 3 on purpose"
+      - name: Fails (exit 3)
+        run: |
+          echo "::error::Synthetic error from the failure drill"
+          exit 3
+      - name: Runs on failure
+        if: failure()
+        run: |
+          echo "ran because a previous step failed (if: failure())"
+      - name: Always runs
+        if: always()
+        run: |
+          echo "ran regardless of earlier failures (if: always())"
+      - name: Never reached
+        run: echo "this step is never reached, on purpose"
+
+  tolerant:
+    name: Tolerates failures
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Fails but is tolerated
+        continue-on-error: true
+        run: |
+          echo "::warning::This step fails but is marked continue-on-error"
+          exit 1
+      - name: Still executes
+        run: echo "execution continued past the tolerated step"
+      - name: Fails and is tolerated at job level
+        run: exit 1
+
+  unsupported-runners:
+    name: Leg ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - run: echo "only the Linux leg executes on this fleet"
+
+  container:
+    name: Container job (unsupported)
+    runs-on: ubuntu-latest
+    container: alpine:3.20
+    steps:
+      - run: echo "never runs — there is no Docker inside the VM"
+
+  docker-action:
+    name: Docker action (unsupported)
+    runs-on: ubuntu-latest
+    steps:
+      - name: docker:// action
+        uses: docker://alpine:3.20
+
+  powershell:
+    name: pwsh shell (unsupported)
+    runs-on: ubuntu-latest
+    steps:
+      - name: PowerShell step
+        shell: pwsh
+        run: Write-Output "never works on a Linux-only fleet"
+
+  step-timeout:
+    name: "Step times out (timeout-minutes: 1)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sleeps too long
+        run: sleep 300
+        timeout-minutes: 1
+      - name: Never reached
+        run: echo "no"
+
+  job-timeout:
+    name: "Job times out (timeout-minutes: 1)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: sleep 300
+      - name: Never reached
+        run: echo "no"

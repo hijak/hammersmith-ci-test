@@ -1,0 +1,13 @@
+name: Runtime report
+description: >-
+  Runs as a JavaScript ("node") action to exercise the node-action executor:
+  INPUT_* variables from the with: block and the GITHUB_*/RUNNER_* context,
+  printed as JSON. Deliberately plain Node with no dependencies.
+inputs:
+  label:
+    description: Label mixed into the report
+    required: false
+    default: default-label
+runs:
+  using: node20
+  main: index.js

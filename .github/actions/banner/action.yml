@@ -1,0 +1,25 @@
+name: Banner
+description: >-
+  Prints a decorated banner. Exercises local composite actions: inputs with
+  defaults, step-level env, and expression interpolation inside the action.
+inputs:
+  message:
+    description: Text to show inside the banner
+    required: true
+    default: hello from the banner action
+  character:
+    description: Decoration character for the rule lines
+    required: false
+    default: "="
+runs:
+  using: composite
+  steps:
+    - name: Print banner
+      shell: bash
+      env:
+        BANNER_CHAR: ${{ inputs.character }}
+      run: |
+        line="$(printf '%*s' 60 '' | tr ' ' "$BANNER_CHAR")"
+        echo "$line"
+        echo "  ${{ inputs.message }}"
+        echo "$line"

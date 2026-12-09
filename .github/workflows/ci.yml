@@ -1,0 +1,196 @@
+# The happy-path pipeline: every push to main should be green on Hammersmith.
+# Exercises matrix fan-out (exclude + include), needs ordering, job outputs,
+# env at every level, GITHUB_ENV/GITHUB_OUTPUT/GITHUB_PATH/GITHUB_STEP_SUMMARY,
+# workflow commands, all supported shells, and the local composite + node
+# actions.
+#
+# No `paths:` filters on purpose: the Hammersmith runner does not evaluate
+# them (it logs a note and runs the workflow anyway).
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+env:
+  PIPELINE: hammersmith-ci-test
+
+jobs:
+  build:
+    name: build (node ${{ matrix.node-version }}, shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    strategy:
+      # Keep every leg visible even if one fails.
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+        shard: [1, 2]
+        exclude:
+          # No node-22 shard-2 leg: exercises exclude.
+          - node-version: 22
+            shard: 2
+        include:
+          # A third shard on node 24 only: exercises include adding a leg.
+          - node-version: 24
+            shard: 3
+            experimental: "true"
+    env:
+      LEG: node-${{ matrix.node-version }}-shard-${{ matrix.shard }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+        env:
+          STEP_ENV: step-level
+
+      - name: Record leg facts
+        id: facts
+        run: |
+          node --version
+          echo "node-version=$(node --version)" >> "$GITHUB_OUTPUT"
+          echo "LEG_ENV=$LEG" >> "$GITHUB_ENV"
+
+      - name: Consume GITHUB_OUTPUT and GITHUB_ENV
+        run: |
+          test -n "${{ steps.facts.outputs.node-version }}"
+          test "$LEG_ENV" = "$LEG"
+          echo "leg $LEG recorded node ${{ steps.facts.outputs.node-version }}"
+          echo "env layering: $PIPELINE / $STEP_ENV / $LEG"
+
+      - name: Workflow commands
+        run: |
+          echo "::notice::Leg $LEG finished its steps"
+          echo "::warning::Synthetic warning from leg $LEG"
+          echo "::debug::Synthetic debug line from leg $LEG"
+
+      - name: Mask a synthetic secret
+        run: |
+          echo "::add-mask::hammer-time-token"
+          echo "this line contains hammer-time-token and should appear masked"
+
+      - name: Expressions
+        run: |
+          echo "ref is main: ${{ startsWith(github.ref, 'refs/heads/main') }}"
+          echo "formatted: ${{ format('node {0} / shard {1}', matrix.node-version, matrix.shard) }}"
+          echo 'matrix json: ${{ toJSON(matrix) }}'
+          test "${{ contains(fromJSON('["a", "b"]'), 'a') }}" = "true"
+          test "${{ endsWith(format('shard {0}', matrix.shard), format('{0}', matrix.shard)) }}" = "true"
+
+      - name: Node shell step
+        shell: node
+        run: |
+          console.log(`hello from node ${process.version} on leg ${process.env.LEG}`);
+
+      - name: Experimental-only step
+        if: matrix.experimental == 'true'
+        run: echo "this step only runs on the experimental leg (${{ matrix.shard }})"
+
+      - name: Write step summary
+        run: |
+          {
+            echo "### CI leg $LEG"
+            echo ""
+            echo "- node: \`${{ steps.facts.outputs.node-version }}\`"
+            echo "- shard: \`${{ matrix.shard }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Banner (local composite action)
+        uses: ./.github/actions/banner
+        with:
+          message: "finished ${{ steps.facts.outputs.node-version }} on shard ${{ matrix.shard }}"
+
+  runtime:
+    name: runtime report
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Runtime report (local node action)
+        uses: ./.github/actions/runtime-report
+        with:
+          label: ci-runtime
+
+      - name: Add scripts to PATH
+        run: echo "$PWD/scripts" >> "$GITHUB_PATH"
+
+      - name: Platform report (python shell)
+        shell: python
+        run: |
+          import platform
+          print("python", platform.python_version(), "on", platform.machine())
+
+      - name: Platform report (via GITHUB_PATH)
+        run: |
+          platform-report.py
+
+      - name: Banner (local composite action)
+        uses: ./.github/actions/banner
+        with:
+          message: runtime report done
+          character: "-"
+
+  summarize:
+    name: summarize
+    needs: build
+    runs-on: ubuntu-latest
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    steps:
+      - name: Verdict
+        id: verdict
+        run: |
+          echo "verdict=${{ needs.build.result }}" >> "$GITHUB_OUTPUT"
+          echo "build finished with: ${{ needs.build.result }}"
+
+      - name: Flaky (tolerated)
+        id: flaky
+        continue-on-error: true
+        run: |
+          echo "this step fails on purpose; continue-on-error keeps the job green"
+          exit 1
+
+      - name: Check flaky outcome and conclusion
+        run: |
+          test "${{ steps.flaky.outcome }}" = "failure"
+          test "${{ steps.flaky.conclusion }}" = "success"
+          echo "outcome/conclusion read correctly"
+
+      - name: Always runs
+        if: ${{ always() }}
+        run: echo "summarize footer runs unconditionally (always())"
+
+  announce:
+    name: announce
+    needs: summarize
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consume summarize outputs
+        run: |
+          echo "verdict: ${{ needs.summarize.outputs.verdict }}"
+          test "${{ needs.summarize.outputs.verdict }}" = "success"
+
+      - name: Consume outputs via env
+        env:
+          VERDICT: ${{ needs.summarize.outputs.verdict }}
+        run: test "$VERDICT" = "success"

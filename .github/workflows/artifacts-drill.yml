@@ -1,0 +1,49 @@
+# upload-artifact → download-artifact round-trip across a needs boundary.
+# Artifacts are stored per run, so this drill passes every time; it proves the
+# upload, the per-run store and the download all work.
+name: Artifact drill
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build a report
+        run: |
+          mkdir -p out
+          echo "built by hammersmith-ci-test at $(date -u +%Y-%m-%dT%H:%M:%SZ)" > out/report.txt
+          echo "arch: $(uname -m)" >> out/report.txt
+          cat out/report.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: drill-report
+          path: out/
+          if-no-files-found: error
+
+  consume:
+    needs: produce
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: drill-report
+
+      - name: Verify
+        run: |
+          test -f report.txt
+          cat report.txt
+
+      - name: Banner (local composite action)
+        uses: ./.github/actions/banner
+        with:
+          message: artifact round-trip ok
+          character: "-"

@@ -1,0 +1,38 @@
+# actions/cache round-trip. The very first push misses and saves a cache
+# entry; every later push restores it. Look for "Cache restored from key:" in
+# the logs — that line is the proof the shared cache store works across jobs.
+name: Cache drill
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: cache-drill-v1
+
+      - name: Report restore outcome
+        run: |
+          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
+          if [ -f .cache/marker ]; then
+            echo "marker restored, saved by: $(cat .cache/marker)"
+            echo "::notice::Cache hit — this run shared a cache entry with a previous run"
+          else
+            echo "::notice::Cache miss — expected on the very first run only"
+          fi
+
+      - name: Refresh cache contents
+        run: |
+          mkdir -p .cache
+          printf 'run %s at %s\n' "${GITHUB_RUN_ID:-local}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > .cache/marker
+          echo "cache payload is $(du -sh .cache | cut -f1); the post step saves it"
